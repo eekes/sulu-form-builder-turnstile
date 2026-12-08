@@ -84,13 +84,56 @@ final class TurnstileSpamCheckTest extends TestCase
     }
 
     /**
+     * @return iterable<string, array{string}>
+     */
+    public static function malformedTokens(): iterable
+    {
+        yield 'longer than Cloudflare ever makes one' => [str_repeat('a', TurnstileSpamCheck::MAX_TOKEN_LENGTH + 1)];
+        yield 'with a space' => ['token token'];
+        yield 'with a control character' => ["tok\x00en"];
+        yield 'not ASCII' => ['tökén'];
+    }
+
+    #[DataProvider('malformedTokens')]
+    public function testAMalformedTokenIsSpamWithoutAskingCloudflare(string $token): void
+    {
+        // Sent on, such a token can make Cloudflare time out or answer with an error, and that
+        // would let the submission through as "Cloudflare unavailable".
+        $result = $this->check(new TransportException('timeout'))->check($this->request($token));
+
+        self::assertTrue($result->isSpam());
+        self::assertSame('The Turnstile token is malformed.', $result->message);
+        self::assertSame([], $this->calls);
+    }
+
+    public function testATokenOfTheLongestLengthIsSentOn(): void
+    {
+        $token = str_repeat('a', TurnstileSpamCheck::MAX_TOKEN_LENGTH);
+
+        self::assertTrue($this->check(['success' => true, 'action' => 'submit'])->check($this->request($token))->isPassed());
+        self::assertCount(1, $this->calls);
+    }
+
+    public function testTheDummyTokenOfTheTestKeysIsSentOn(): void
+    {
+        self::assertTrue($this->check(['success' => true])->check($this->request('XXXX.DUMMY.TOKEN.XXXX'))->isPassed());
+    }
+
+    public function testABadRequestIsSpamBecauseTheVisitorSentTheToken(): void
+    {
+        $result = $this->check(['success' => false, 'error-codes' => ['bad-request']])->check($this->request('token'));
+
+        self::assertTrue($result->isSpam(), 'The token is the only part of the request the visitor controls.');
+        self::assertSame('Turnstile refused the token (bad-request).', $result->message);
+    }
+
+    /**
      * @return iterable<string, array{list<string>}>
      */
     public static function notTheVisitorsFault(): iterable
     {
         yield 'wrong secret' => [['invalid-input-secret']];
         yield 'no secret' => [['missing-input-secret']];
-        yield 'malformed request' => [['bad-request']];
         yield 'Cloudflare error' => [['internal-error']];
     }
 

@@ -37,6 +37,13 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
     public const string DEFAULT_ACTION = 'submit';
 
     /**
+     * The longest token Cloudflare makes.
+     *
+     * @see https://developers.cloudflare.com/turnstile/get-started/server-side-validation/
+     */
+    public const int MAX_TOKEN_LENGTH = 2048;
+
+    /**
      * @param array{theme?: string, size?: string, appearance?: string} $widget how the widget looks
      */
     public function __construct(
@@ -72,6 +79,12 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
 
         if ($token === '') {
             return SpamCheckResult::spam('No Turnstile token was sent: the browser did not run the Turnstile script, or the challenge was not solved.');
+        }
+
+        // Checked here, not by Cloudflare: a huge or garbled token can make the request time out or
+        // fail, and an unavailable Cloudflare lets the submission through when failing open.
+        if (\strlen($token) > self::MAX_TOKEN_LENGTH || preg_match('/^[\x21-\x7E]+$/', $token) !== 1) {
+            return SpamCheckResult::spam('The Turnstile token is malformed.');
         }
 
         try {

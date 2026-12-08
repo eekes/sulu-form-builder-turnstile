@@ -47,12 +47,12 @@ final readonly class TurnstileVerification
     }
 
     /**
-     * The secret key is missing or wrong, or the request was malformed: the site's fault, not the
-     * visitor's.
+     * The secret key is missing or wrong: the site's fault, not the visitor's. A "bad-request" is
+     * not in here: the token is the part of the request the visitor controls.
      */
     public function isMisconfigured(): bool
     {
-        return array_intersect(['missing-input-secret', 'invalid-input-secret', 'bad-request'], $this->errorCodes) !== [];
+        return array_intersect(['missing-input-secret', 'invalid-input-secret'], $this->errorCodes) !== [];
     }
 
     public function isInternalError(): bool
