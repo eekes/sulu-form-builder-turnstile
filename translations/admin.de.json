@@ -1,0 +1,4 @@
+{
+    "eekes_form_builder_turnstile.title": "Cloudflare Turnstile",
+    "eekes_form_builder_turnstile.description": "Cloudflare prüft jeden Besucher im Hintergrund und bittet nur bei Zweifeln um einen Klick. Lädt ein Skript von Cloudflare."
+}

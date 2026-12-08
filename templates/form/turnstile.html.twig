@@ -1,0 +1,141 @@
+{#
+    The token field of the Turnstile spam check: the widget, and the hidden field every new token is
+    copied into. Cloudflare's script is loaded once per page with explicit rendering, so widgets in
+    forms that arrive later (a Turbo frame, the next step) are rendered as well. Turnstile renews an
+    expired token by itself. Pages stay cacheable: nothing here depends on the visitor.
+
+    When the visitor sends before the token is ready (Cloudflare still checking, or waiting for a
+    click), the form waits for it. When Turnstile fails in the browser, the form is sent without a
+    token: the check blocks it, and it lands in the Spam tab, where it can be released.
+#}
+{%- block eekes_form_builder_turnstile_row -%}
+    <div class="col-12 eekes-form-turnstile">
+        <div data-eekes-turnstile
+             data-sitekey="{{ site_key }}"
+             data-action="{{ turnstile_action }}"
+             data-theme="{{ turnstile_theme }}"
+             data-size="{{ turnstile_size }}"
+             data-appearance="{{ turnstile_appearance }}"
+             data-language="{{ turnstile_language }}"></div>
+        {{- form_widget(form, {attr: {'data-eekes-turnstile-field': ''}}) -}}
+    </div>
+    <script>
+        (function () {
+            if (window.eekesTurnstile) {
+                window.eekesTurnstile.render();
+
+                return;
+            }
+
+            var state = window.eekesTurnstile = {loaded: false, render: function () {}};
+
+            var fieldOf = function (box) {
+                return box.parentNode.querySelector('[data-eekes-turnstile-field]');
+            };
+
+            state.render = function () {
+                if (!state.loaded) {
+                    return;
+                }
+
+                document.querySelectorAll('[data-eekes-turnstile]:not([data-eekes-turnstile-id])').forEach(function (box) {
+                    var field = fieldOf(box);
+                    box.setAttribute('data-eekes-turnstile-id', 'pending');
+
+                    try {
+                        var id = window.turnstile.render(box, {
+                            sitekey: box.getAttribute('data-sitekey'),
+                            action: box.getAttribute('data-action'),
+                            theme: box.getAttribute('data-theme'),
+                            size: box.getAttribute('data-size'),
+                            appearance: box.getAttribute('data-appearance'),
+                            language: box.getAttribute('data-language'),
+                            'response-field': false,
+                            callback: function (token) {
+                                field.value = token;
+                                box.removeAttribute('data-eekes-turnstile-error');
+                                box.dispatchEvent(new CustomEvent('eekes:turnstile', {bubbles: true}));
+                            },
+                            'expired-callback': function () {
+                                field.value = '';
+                            },
+                            'error-callback': function () {
+                                field.value = '';
+                                box.setAttribute('data-eekes-turnstile-error', '1');
+                                box.dispatchEvent(new CustomEvent('eekes:turnstile', {bubbles: true}));
+                            },
+                        });
+                        box.setAttribute('data-eekes-turnstile-id', id || 'rendered');
+                    } catch (error) {
+                        box.setAttribute('data-eekes-turnstile-error', '1');
+                    }
+                });
+            };
+
+            window.eekesTurnstileLoaded = function () {
+                state.loaded = true;
+                state.render();
+            };
+
+            var script = document.createElement('script');
+            script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=eekesTurnstileLoaded';
+            script.async = true;
+            script.defer = true;
+            script.onerror = function () {
+                document.querySelectorAll('[data-eekes-turnstile]').forEach(function (box) {
+                    box.setAttribute('data-eekes-turnstile-error', '1');
+                });
+            };
+            document.head.appendChild(script);
+
+            // Forms added later (a Turbo frame with the next step) get their widget too.
+            new MutationObserver(function () {
+                state.render();
+            }).observe(document.documentElement, {childList: true, subtree: true});
+
+            document.addEventListener('submit', function (event) {
+                var form = event.target;
+                var field = form.querySelector ? form.querySelector('[data-eekes-turnstile-field]') : null;
+                var submitter = event.submitter;
+
+                // "Previous" needs no token; a form with a token is ready to go.
+                if (!field || field.value !== '' || (submitter && /\[previous\]$/.test(submitter.name || ''))) {
+                    return;
+                }
+
+                var box = field.parentNode.querySelector('[data-eekes-turnstile]');
+
+                if (!box || box.hasAttribute('data-eekes-turnstile-error')) {
+                    return;
+                }
+
+                event.preventDefault();
+                event.stopImmediatePropagation();
+
+                if (form.hasAttribute('data-eekes-turnstile-waiting')) {
+                    return;
+                }
+
+                form.setAttribute('data-eekes-turnstile-waiting', '1');
+
+                var send = function () {
+                    form.removeAttribute('data-eekes-turnstile-waiting');
+                    box.removeEventListener('eekes:turnstile', send);
+                    form.requestSubmit(submitter || undefined);
+                };
+
+                box.addEventListener('eekes:turnstile', send);
+
+                // The script never arrived (blocked, offline): send without a token rather than never.
+                if (!state.loaded) {
+                    setTimeout(function () {
+                        if (!state.loaded && form.hasAttribute('data-eekes-turnstile-waiting')) {
+                            box.setAttribute('data-eekes-turnstile-error', '1');
+                            send();
+                        }
+                    }, 10000);
+                }
+            }, true);
+        })();
+    </script>
+{%- endblock -%}
