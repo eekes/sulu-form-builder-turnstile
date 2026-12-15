@@ -72,7 +72,7 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
     public function check(SpamCheckRequest $request): SpamCheckResult
     {
         if (!$this->isActive()) {
-            return SpamCheckResult::passed();
+            return SpamCheckResult::passed('Turnstile is switched off or has no site key, so the submission was not checked.');
         }
 
         $token = trim($request->value(self::FIELD));
@@ -92,7 +92,7 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
         } catch (TurnstileUnavailableException $exception) {
             $this->logger?->warning('Turnstile was unavailable for the form "{form}": {message}', ['form' => $request->form->key, 'message' => $exception->getMessage()]);
 
-            return $this->unavailable($request);
+            return $this->unavailable($request, 'Turnstile could not be reached, so the submission was let through: '.$exception->getMessage());
         }
 
         if ($verification->isExpired()) {
@@ -103,7 +103,7 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
         if ($verification->isMisconfigured() || $verification->isInternalError()) {
             $this->logger?->error('Turnstile could not verify a token of the form "{form}": {codes}', ['form' => $request->form->key, 'codes' => implode(', ', $verification->errorCodes)]);
 
-            return $this->unavailable($request);
+            return $this->unavailable($request, \sprintf('Turnstile could not verify the token, so the submission was let through: %s.', implode(', ', $verification->errorCodes)));
         }
 
         if (!$verification->success) {
@@ -114,13 +114,16 @@ final readonly class TurnstileSpamCheck implements SpamCheckInterface
             return SpamCheckResult::spam(\sprintf('The token was made for the action "%s" instead of "%s".', $verification->action, $this->action));
         }
 
-        return SpamCheckResult::passed();
+        return SpamCheckResult::passed('Turnstile accepted the token'.($verification->hostname !== null ? ' ('.$verification->hostname.').' : '.'));
     }
 
-    private function unavailable(SpamCheckRequest $request): SpamCheckResult
+    /**
+     * @param string $note shown to editors with a submission that was let through unchecked
+     */
+    private function unavailable(SpamCheckRequest $request, string $note): SpamCheckResult
     {
         return $this->failOpen
-            ? SpamCheckResult::passed()
+            ? SpamCheckResult::passed($note)
             : SpamCheckResult::retry($this->translator->trans('eekes_form_builder_turnstile.unavailable', [], 'eekes_form_builder_turnstile', $request->form->locale));
     }
 

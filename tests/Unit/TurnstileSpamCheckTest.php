@@ -40,6 +40,7 @@ final class TurnstileSpamCheckTest extends TestCase
         $result = $this->check(['success' => true, 'action' => 'submit', 'hostname' => 'example.com'])->check($this->request('token-1'));
 
         self::assertTrue($result->isPassed());
+        self::assertSame('Turnstile accepted the token (example.com).', $result->message, 'Kept with the submission for editors.');
         self::assertSame(TurnstileVerifier::ENDPOINT, $this->calls[0]['url']);
         parse_str($this->calls[0]['body'], $body);
         self::assertSame(['secret' => 's3cret', 'response' => 'token-1', 'remoteip' => '203.0.113.7'], $body);
@@ -143,7 +144,9 @@ final class TurnstileSpamCheckTest extends TestCase
     #[DataProvider('notTheVisitorsFault')]
     public function testAnErrorOfTheSiteOrOfCloudflareNeverBlocksTheVisitor(array $codes): void
     {
-        self::assertTrue($this->check(['success' => false, 'error-codes' => $codes])->check($this->request('token'))->isPassed());
+        $open = $this->check(['success' => false, 'error-codes' => $codes])->check($this->request('token'));
+        self::assertTrue($open->isPassed());
+        self::assertSame('Turnstile could not verify the token, so the submission was let through: '.implode(', ', $codes).'.', $open->message);
 
         $strict = $this->check(['success' => false, 'error-codes' => $codes], failOpen: false)->check($this->request('token'));
         self::assertTrue($strict->isRetry());
@@ -152,7 +155,9 @@ final class TurnstileSpamCheckTest extends TestCase
 
     public function testWhenCloudflareCannotBeReachedTheSubmissionGoesThroughOrIsSentAgain(): void
     {
-        self::assertTrue($this->check(new TransportException('timeout'))->check($this->request('token'))->isPassed(), 'By default a submission is not lost because Cloudflare is down.');
+        $open = $this->check(new TransportException('timeout'))->check($this->request('token'));
+        self::assertTrue($open->isPassed(), 'By default a submission is not lost because Cloudflare is down.');
+        self::assertStringStartsWith('Turnstile could not be reached, so the submission was let through: ', $open->message, 'The editor sees it was not checked.');
         self::assertTrue($this->check(new TransportException('timeout'), failOpen: false)->check($this->request('token'))->isRetry());
     }
 
@@ -170,7 +175,9 @@ final class TurnstileSpamCheckTest extends TestCase
         $check->buildStep($builder, $this->definition(), $this->definition()->steps[0]);
 
         self::assertFalse($builder->has(TurnstileSpamCheck::FIELD));
-        self::assertTrue($check->check($this->request(''))->isPassed());
+        $result = $check->check($this->request(''));
+        self::assertTrue($result->isPassed());
+        self::assertSame('Turnstile is switched off or has no site key, so the submission was not checked.', $result->message);
     }
 
     public function testWithoutASiteKeyItIsOff(): void
